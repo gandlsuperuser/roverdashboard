@@ -12,6 +12,7 @@ async function request(path, options = {}) {
 }
 
 export const api = {
+  getHealth: () => request('/api/health'),
   // Accounts
   getAccounts: () => request('/api/accounts'),
   createAccount: (body) => request('/api/accounts', { method: 'POST', body }),

@@ -17,7 +17,25 @@ if (fs.existsSync(envPath) && typeof process.loadEnvFile === 'function') {
   }
 }
 
-const rawDbUrl = process.env.DATABASE_URL || process.env.POSTGRES_URL || '';
+function findDatabaseUrl() {
+  const candidates = [
+    process.env.DATABASE_URL,
+    process.env.POSTGRES_URL,
+    process.env.POSTGRES_PRISMA_URL,
+    process.env.NEON_DATABASE_URL,
+    ...Object.entries(process.env)
+      .filter(([k]) => /(?:DATABASE|POSTGRES)_URL$/i.test(k))
+      .map(([, v]) => v),
+  ];
+  for (const val of candidates) {
+    if (typeof val === 'string' && val.trim()) {
+      return val.trim().replace(/^['"]|['"]$/g, '');
+    }
+  }
+  return '';
+}
+
+const rawDbUrl = findDatabaseUrl();
 export const isPostgres = /^postgres(ql)?:\/\//i.test(rawDbUrl);
 
 let pgPool = null;

@@ -22,6 +22,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('calendar');
   const [accounts, setAccounts] = useState([]);
   const [summary, setSummary] = useState(null);
+  const [health, setHealth] = useState(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [modalBooking, setModalBooking] = useState(null);
   const [modalDefaultDate, setModalDefaultDate] = useState(null);
@@ -30,9 +31,14 @@ export default function App() {
 
   const refreshAll = useCallback(async () => {
     try {
-      const [accRes, sumRes] = await Promise.all([api.getAccounts(), api.getSummary()]);
+      const [accRes, sumRes, healthRes] = await Promise.all([
+        api.getAccounts(),
+        api.getSummary(),
+        api.getHealth().catch(() => null),
+      ]);
       setAccounts(accRes.accounts || []);
       setSummary(sumRes);
+      if (healthRes) setHealth(healthRes);
       setRefreshTick((t) => t + 1);
     } catch (err) {
       console.error('Failed to refresh dashboard data:', err);
@@ -117,6 +123,26 @@ export default function App() {
               <span className="text-slate-400 font-mono text-[11px]">{a.booking_count}</span>
             </div>
           ))}
+          {health && (
+            <div className="pt-2 mt-2 border-t border-slate-200/70 flex items-center justify-between text-[11px]">
+              <span className="text-slate-400">数据库</span>
+              <span
+                className={`font-semibold ${
+                  health.database === 'neon-postgres'
+                    ? 'text-emerald-600'
+                    : health.runtime === 'vercel-serverless'
+                      ? 'text-rose-600'
+                      : 'text-slate-600'
+                }`}
+              >
+                {health.database === 'neon-postgres'
+                  ? 'Neon Postgres ✓'
+                  : health.runtime === 'vercel-serverless'
+                    ? '临时 /tmp（未持久化）'
+                    : '本地 SQLite'}
+              </span>
+            </div>
+          )}
         </div>
       </aside>
 
@@ -155,6 +181,13 @@ export default function App() {
         )}
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
+          {health?.runtime === 'vercel-serverless' && health?.database !== 'neon-postgres' && health?.database !== 'libsql' && (
+            <div className="mb-4 px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm">
+              <span className="font-bold">⚠️ 当前未检测到云端数据库环境变量：</span>
+              Vercel 正在使用临时 <code>/tmp</code> 目录，保存的邮箱和订单一刷新就会丢失！请在 Vercel 项目的{' '}
+              <b>Settings → Environment Variables</b> 添加 Neon 的 <code>DATABASE_URL</code>，然后点击 <b>Redeploy</b> 即可永久保存。
+            </div>
+          )}
           {globalToast && (
             <div className="mb-4 px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-medium">
               {globalToast}
