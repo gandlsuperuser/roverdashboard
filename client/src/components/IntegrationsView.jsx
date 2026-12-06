@@ -37,6 +37,7 @@ export default function IntegrationsView({ accounts, onDataChanged }) {
   const [copiedKey, setCopiedKey] = useState('');
   const [busyId, setBusyId] = useState(null);
   const [toast, setToast] = useState(null);
+  const [debugReport, setDebugReport] = useState(null);
 
   // Email parser tester state
   const [testAccountId, setTestAccountId] = useState(() => accounts[0]?.id || 1);
@@ -116,6 +117,18 @@ export default function IntegrationsView({ accounts, onDataChanged }) {
     } catch (err) {
       notify(`同步失败：${err.message}`, false);
       onDataChanged();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDebugImap = async (acc) => {
+    setBusyId(acc.id);
+    try {
+      const res = await api.debugImap(acc.id);
+      setDebugReport({ accountName: acc.name, ...res });
+    } catch (err) {
+      notify(`诊断失败：${err.message}`, false);
     } finally {
       setBusyId(null);
     }
@@ -427,7 +440,14 @@ function syncRoverEmailsToDashboard() {
                         className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40"
                       >
                         <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
-                        立即同步 IMAP 邮件
+                        立即同步 IMAP
+                      </button>
+                      <button
+                        onClick={() => handleDebugImap(acc)}
+                        disabled={busy || !acc.has_imap_password}
+                        className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50 disabled:opacity-40"
+                      >
+                        诊断邮件
                       </button>
                     </div>
                   </div>
@@ -437,6 +457,53 @@ function syncRoverEmailsToDashboard() {
           );
         })}
       </div>
+
+      {/* Diagnostic Report Panel */}
+      {debugReport && (
+        <div className="bg-white rounded-2xl border border-amber-300 shadow-2xs overflow-hidden">
+          <div className="px-5 py-3.5 bg-amber-50 border-b border-amber-200 flex items-center justify-between">
+            <div className="text-sm font-bold text-amber-950">
+              🔍 邮件诊断结果：{debugReport.accountName}（扫描目录：{debugReport.mailboxUsed} · 共找到 {debugReport.totalRoverEmailsFound} 封 Rover 邮件，其中订单候选 {debugReport.priorityBookingEmailsFound} 封）
+            </div>
+            <button
+              onClick={() => setDebugReport(null)}
+              className="text-xs font-semibold text-amber-800 hover:underline"
+            >
+              关闭
+            </button>
+          </div>
+          <div className="divide-y divide-slate-100 max-h-96 overflow-y-auto">
+            {debugReport.inspected?.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-500">
+                在 {debugReport.mailboxUsed} 中没有找到发件人含 rover.com 或标题含 Rover 的邮件。请确认该邮箱是否确实收到了 Rover 邮件。
+              </div>
+            ) : (
+              debugReport.inspected.map((item, idx) => (
+                <div key={idx} className="p-4 text-xs space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-slate-900">{item.subject || '(无标题)'}</span>
+                    <span className="text-[11px] text-slate-400">{item.date} · {item.from}</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <span className={`px-2 py-0.5 rounded font-semibold ${item.matchedFilter ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}>
+                      {item.matchedFilter ? '通过订单筛选' : '被判定为非订单邮件'}
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                      狗名：{item.parsedDog}
+                    </span>
+                    <span className={`px-2 py-0.5 rounded font-semibold ${item.parsedStart ? 'bg-sky-100 text-sky-800' : 'bg-amber-100 text-amber-800'}`}>
+                      日期：{item.parsedStart ? `${item.parsedStart} → ${item.parsedEnd}` : '未识别到日期'}
+                    </span>
+                  </div>
+                  <pre className="p-2.5 rounded-lg bg-slate-50 text-[11px] text-slate-600 whitespace-pre-wrap font-mono max-h-24 overflow-y-auto">
+                    {item.snippet}
+                  </pre>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Interactive Rover Email Parser Tester */}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">

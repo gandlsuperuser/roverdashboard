@@ -1,6 +1,6 @@
 import express from 'express';
 import db, { generateApiKey } from '../db.js';
-import { testImapConnection, syncAccountViaImap } from '../services/imapSync.js';
+import { testImapConnection, syncAccountViaImap, inspectAccountImap } from '../services/imapSync.js';
 
 const router = express.Router();
 
@@ -129,6 +129,15 @@ router.post('/:id/test-imap', async (req, res, next) => {
 router.post('/:id/sync-imap', async (req, res) => {
   try {
     const result = await syncAccountViaImap(req.params.id);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+router.post('/:id/debug-imap', async (req, res) => {
+  try {
+    const result = await inspectAccountImap(req.params.id);
     res.json(result);
   } catch (err) {
     res.status(400).json({ ok: false, error: err.message });

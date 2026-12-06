@@ -20,6 +20,7 @@ export const api = {
   rotateAccountKey: (id) => request(`/api/accounts/${id}/rotate-key`, { method: 'POST' }),
   testImap: (id, body) => request(`/api/accounts/${id}/test-imap`, { method: 'POST', body }),
   syncImap: (id) => request(`/api/accounts/${id}/sync-imap`, { method: 'POST' }),
+  debugImap: (id) => request(`/api/accounts/${id}/debug-imap`, { method: 'POST' }),
 
   // Bookings & Calendar
   getSummary: (date) => request(`/api/bookings/summary${date ? `?date=${date}` : ''}`),
