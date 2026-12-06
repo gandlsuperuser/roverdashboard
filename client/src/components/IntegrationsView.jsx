@@ -107,7 +107,11 @@ export default function IntegrationsView({ accounts, onDataChanged }) {
     setBusyId(id);
     try {
       const res = await api.syncImap(id);
-      notify(res.message || '同步完成！', true);
+      const sampleText =
+        res.skippedSamples?.length > 0 && res.imported === 0 && res.updated === 0
+          ? `（示例跳过邮件：${res.skippedSamples.map((s) => `「${s.subject}」-${s.reason}`).join('；')}）`
+          : '';
+      notify(`${res.message || '同步完成！'}${sampleText}`, true);
       onDataChanged();
     } catch (err) {
       notify(`同步失败：${err.message}`, false);

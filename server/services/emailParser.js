@@ -15,13 +15,16 @@ const MONTHS = {
   dec: 12, december: 12,
 };
 
+const WEEKDAY_PREFIX = '(?:(?:Mon|Tue|Tues|Wed|Thu|Thur|Thurs|Fri|Sat|Sun)[a-z]*\\.?\\s*,?\\s*)?';
+const MONTH_NAME = '(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t|tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)';
+
 function pad2(n) {
   return String(n).padStart(2, '0');
 }
 
 function parseTime12or24(str, fallback = '09:00') {
   if (!str) return fallback;
-  const m = str.trim().match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
+  const m = str.trim().match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)/i) || str.trim().match(/\b(\d{1,2}):(\d{2})\b/);
   if (!m) return fallback;
   let h = parseInt(m[1], 10);
   const min = m[2] ? parseInt(m[2], 10) : 0;
@@ -34,7 +37,10 @@ function parseTime12or24(str, fallback = '09:00') {
 
 function parseFlexibleDate(str, referenceYear = new Date().getFullYear()) {
   if (!str) return null;
-  const cleaned = str.trim().replace(/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,?\s*/i, '');
+  const cleaned = str
+    .trim()
+    .replace(new RegExp(`^${WEEKDAY_PREFIX}`, 'i'), '')
+    .trim();
 
   // YYYY-MM-DD or YYYY/MM/DD
   let m = cleaned.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
@@ -49,8 +55,8 @@ function parseFlexibleDate(str, referenceYear = new Date().getFullYear()) {
     return `${year}-${pad2(m[1])}-${pad2(m[2])}`;
   }
 
-  // "Dec 10, 2026" or "December 10" or "Dec 10"
-  m = cleaned.match(/([A-Za-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?/);
+  // "Dec 10, 2026" or "December 10" or "Dec 10th"
+  m = cleaned.match(new RegExp(`(${MONTH_NAME})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?`, 'i'));
   if (m) {
     const month = MONTHS[m[1].toLowerCase()];
     if (month) {
@@ -62,53 +68,78 @@ function parseFlexibleDate(str, referenceYear = new Date().getFullYear()) {
   return null;
 }
 
-function stripHtml(html) {
+export function stripHtml(html) {
   if (!html) return '';
   return html
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|tr|li|h[1-6])>/gi, '\n')
+    .replace(/<\/(p|div|tr|td|th|li|h[1-6])>/gi, '\n')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/gi, ' ')
     .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
-    .replace(/&#39;/g, "'")
-    .replace(/&quot;/g, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/&quot;/gi, '"')
     .replace(/[ \t]+/g, ' ')
+    .replace(/\n[ \t]+/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
 /**
- * Checks whether an email looks like a Rover booking/stay email.
+ * Extract a field value whether formatted as "Label: Value" or HTML-table multiline "Label\nValue".
  */
-export function isRoverBookingEmail({ from = '', subject = '', text = '' }) {
-  const hay = `${from} ${subject}`.toLowerCase();
-  const body = (text || '').toLowerCase();
-  const fromRover = hay.includes('rover.com') || hay.includes('rover');
-  const hasBookingKeyword =
-    /(booking|booked|boarding|day care|drop-in|house sitting|dog walking|meet\s*&\s*greet|stay|drop-off|pick-up|canceled|cancelled|modified|request)/i.test(
-      `${subject} ${body.slice(0, 600)}`
-    );
-  return fromRover && hasBookingKeyword;
+function extractField(plainText, labelPattern) {
+  const inline = plainText.match(new RegExp(`(?:${labelPattern})\\s*[:：]\\s*([^\\n]+)`, 'i'));
+  if (inline && inline[1].trim()) return inline[1].trim();
+
+  const multiline = plainText.match(new RegExp(`(?:^|\\n)\\s*(?:${labelPattern})\\s*[:：]?\\s*\\n\\s*([^\\n]+)`, 'i'));
+  if (multiline && multiline[1].trim()) return multiline[1].trim();
+
+  return '';
 }
 
 /**
- * Parse a Rover confirmation / modification / cancellation email into a structured booking object.
- * Supports common Rover email templates as well as generic key-value email bodies.
+ * Checks whether an email looks like a Rover booking/stay email (not a generic chat or promo email).
+ */
+export function isRoverBookingEmail({ from = '', subject = '', text = '', html = '' }) {
+  const fromLower = (from || '').toLowerCase();
+  const subjectLower = (subject || '').toLowerCase();
+  const body = (text && text.trim() ? text : stripHtml(html)).toLowerCase();
+
+  const fromRover = fromLower.includes('rover.com') || subjectLower.includes('rover');
+  if (!fromRover) return false;
+
+  // Exclude obvious non-booking notifications (pure chat replies, marketing, reviews, payouts)
+  const isNoiseSubject =
+    /^(re:\s*)?(new\s+message\s+from|you\s+have\s+a\s+new\s+message|leave\s+a\s+review|review\s+for|your\s+payout|you\s+received\s+a\s+tip|rover\s+card|how\s+did\s+your\s+stay\s+go)/i.test(
+      subject.trim()
+    );
+  if (isNoiseSubject) return false;
+
+  const hasBookingKeyword =
+    /(booking|booked|boarding|day\s*care|drop[-\s]?in|house\s+sitting|dog\s+walking|meet\s*&\s*greet|itinerary|upcoming\s+stay|stay\s+with|drop[-\s]?off|pick[-\s]?up|cancell?ed|modified|reservation|confirmed)/i.test(
+      `${subject}\n${body.slice(0, 1500)}`
+    );
+
+  return hasBookingKeyword;
+}
+
+/**
+ * Parse a Rover confirmation / itinerary / modification / cancellation email into a structured booking object.
  */
 export function parseRoverEmail({ subject = '', text = '', html = '', from = '', messageId = '', date = null }) {
-  const plainText = (text && text.trim().length > 0 ? text : stripHtml(html)).replace(/\r\n/g, '\n');
+  const plainText = (text && text.trim().length > 20 ? text : stripHtml(html)).replace(/\r\n/g, '\n');
   const combined = `${subject}\n${plainText}`;
   const refYear = date ? new Date(date).getFullYear() : new Date().getFullYear();
 
-  // 1. Determine status
+  // 1. Status
   let status = 'confirmed';
   if (/\b(cancell?ed|declined|withdrawn)\b/i.test(subject) || /booking\s+has\s+been\s+cancell?ed/i.test(plainText)) {
     status = 'cancelled';
-  } else if (/\b(new\s+request|pending\s+request|wants\s+to\s+book)\b/i.test(subject)) {
+  } else if (/\b(new\s+request|pending\s+request|wants\s+to\s+book|booking\s+request)\b/i.test(subject)) {
     status = 'pending';
   }
 
@@ -133,7 +164,7 @@ export function parseRoverEmail({ subject = '', text = '', html = '', from = '',
   let externalId = null;
   const idMatch =
     combined.match(/(?:Booking\s*(?:ID|#|Code)|Confirmation\s*(?:ID|#|Code)|Stay\s*ID)\s*[:#]?\s*([A-Z0-9_-]{4,24})/i) ||
-    combined.match(/rover\.com\/(?:members\/[^/]+\/)?stays\/([A-Za-z0-9_-]+)/i);
+    combined.match(/rover\.com\/(?:members\/[^/]+\/)?(?:stays|bookings|messages)\/([A-Za-z0-9_-]+)/i);
   if (idMatch) {
     externalId = `ROVER-${idMatch[1].toUpperCase()}`;
   } else if (messageId) {
@@ -142,35 +173,35 @@ export function parseRoverEmail({ subject = '', text = '', html = '', from = '',
     externalId = `EMAIL-${crypto.createHash('sha1').update(`${subject}|${plainText.slice(0, 200)}`).digest('hex').slice(0, 12).toUpperCase()}`;
   }
 
-  // 4. Dog Name(s) & Breed
+  // 4. Dog Name & Breed
   let dogName = '';
   let dogBreed = '';
-  const dogExplicit =
-    plainText.match(/(?:Pet(?:s)?|Dog(?:s)?|Pet\s+Name|Dog\s+Name)\s*[:：]\s*([^\n(]+?)(?:\s*\(([^)]+)\))?(?:\n|$)/i) ||
-    subject.match(/(?:for|with)\s+([A-Z][a-zA-Z0-9' -]{1,30})(?:\s+on|\s+from|\s*\(|\s*!|$)/);
-  if (dogExplicit) {
-    dogName = dogExplicit[1].trim().replace(/[.!,]+$/, '');
-    if (dogExplicit[2]) dogBreed = dogExplicit[2].trim();
-  }
-  if (!dogBreed) {
-    const breedMatch = plainText.match(/(?:Breed)\s*[:：]\s*([^\n]+)/i);
-    if (breedMatch) dogBreed = breedMatch[1].trim();
+  const petField = extractField(plainText, 'Pet(?:s)?|Dog(?:s)?|Pet\\s+Name|Dog\\s+Name');
+  if (petField) {
+    const pm = petField.match(/^([^(]+?)(?:\s*\(([^)]+)\))?$/);
+    if (pm) {
+      dogName = pm[1].trim().replace(/[.!,]+$/, '');
+      if (pm[2]) dogBreed = pm[2].trim();
+    }
   }
   if (!dogName) {
-    // Fallback: "Sarah booked Boarding for Max"
-    const m = combined.match(/booked\s+(?:[A-Za-z\s-]+?)\s+for\s+([A-Z][a-zA-Z'&\s]{1,30}?)(?:\s+from|\s+on|\.|!|\n|$)/i);
-    if (m) dogName = m[1].trim();
+    const subjPet =
+      subject.match(/(?:for|with)\s+([A-Z][a-zA-Z0-9'& -]{1,30})(?:\s+on|\s+from|\s+is|\s*\(|\s*!|$)/) ||
+      combined.match(/booked\s+(?:[A-Za-z\s-]+?)\s+for\s+([A-Z][a-zA-Z'&\s]{1,30}?)(?:\s+from|\s+on|\.|!|\n|$)/i);
+    if (subjPet) dogName = subjPet[1].trim();
+  }
+  if (!dogBreed) {
+    dogBreed = extractField(plainText, 'Breed');
   }
   if (!dogName) dogName = 'Unnamed Dog';
 
   // 5. Owner Name & Phone
-  let ownerName = '';
-  const ownerExplicit =
-    plainText.match(/(?:Owner|Client|Pet\s+Parent|Booked\s+by)\s*[:：]\s*([^\n]+)/i) ||
-    subject.match(/(?:from|with)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z.]+)?)\s+(?:is\s+confirmed|booked|requested|cancelled)/i) ||
-    plainText.match(/([A-Z][a-z]+(?:\s+[A-Z][a-z.]+)?)\s+(?:booked|has\s+booked|requested)\s+/);
-  if (ownerExplicit) {
-    ownerName = ownerExplicit[1].trim();
+  let ownerName = extractField(plainText, 'Owner|Client|Pet\\s+Parent|Booked\\s+by');
+  if (!ownerName) {
+    const om =
+      subject.match(/(?:with|from)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z.]+)?)(?:\s+for|\s+is|\s+booked|\s+requested|\s+cancelled|!|$)/) ||
+      plainText.match(/([A-Z][a-z]+(?:\s+[A-Z][a-z.]+)?)\s+(?:booked|has\s+booked|requested)\s+/);
+    if (om) ownerName = om[1].trim();
   }
   if (!ownerName) ownerName = 'Rover Client';
 
@@ -178,32 +209,29 @@ export function parseRoverEmail({ subject = '', text = '', html = '', from = '',
   const phoneMatch = plainText.match(/(?:Phone|Tel|Mobile|Rover\s+Number)\s*[:：]?\s*(\+?1?\s*\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4})/i);
   if (phoneMatch) ownerPhone = phoneMatch[1].trim();
 
-  // 6. Dates & Times
+  // 6. Dates & Times (supports inline, HTML-table multiline, weekday prefixes, same-month ranges, and standalone ranges)
   let startDate = null;
   let endDate = null;
   let startTime = '09:00';
   let endTime = '18:00';
 
-  // Pattern A: Drop-off / Pick-up lines
-  const dropoffLine = plainText.match(/(?:Drop[-\s]?off|Check[-\s]?in|Start(?:\s+Date)?|Arrival)\s*[:：]\s*([^\n]+)/i);
-  const pickupLine = plainText.match(/(?:Pick[-\s]?up|Check[-\s]?out|End(?:\s+Date)?|Departure)\s*[:：]\s*([^\n]+)/i);
+  const dropoffVal = extractField(plainText, 'Drop[-\\s]?off|Check[-\\s]?in|Start(?:\\s+Date)?|Arrival');
+  const pickupVal = extractField(plainText, 'Pick[-\\s]?up|Check[-\\s]?out|End(?:\\s+Date)?|Departure');
 
-  if (dropoffLine) {
-    startDate = parseFlexibleDate(dropoffLine[1], refYear);
-    const t = dropoffLine[1].match(/(\d{1,2}(?::\d{2})?\s*(?:am|pm)|\d{1,2}:\d{2})/i);
-    if (t) startTime = parseTime12or24(t[1], '09:00');
+  if (dropoffVal) {
+    startDate = parseFlexibleDate(dropoffVal, refYear);
+    startTime = parseTime12or24(dropoffVal, '09:00');
   }
-  if (pickupLine) {
-    endDate = parseFlexibleDate(pickupLine[1], refYear);
-    const t = pickupLine[1].match(/(\d{1,2}(?::\d{2})?\s*(?:am|pm)|\d{1,2}:\d{2})/i);
-    if (t) endTime = parseTime12or24(t[1], '18:00');
+  if (pickupVal) {
+    endDate = parseFlexibleDate(pickupVal, refYear);
+    endTime = parseTime12or24(pickupVal, '18:00');
   }
 
-  // Pattern B: Date range "Dec 10, 2026 - Dec 14, 2026" or "Dates: Dec 10 - Dec 14, 2026"
+  // Pattern B: Full date range anywhere (e.g. "Thu, Dec 10 - Mon, Dec 14, 2026" or "Dec 10, 2026 to Dec 14, 2026" or "12/10/2026 - 12/14/2026")
   if (!startDate || !endDate) {
-    const rangeMatch = combined.match(
-      /(?:Dates?|Stay)\s*[:：]?\s*([A-Za-z]{3,9}\.?\s+\d{1,2}(?:,?\s+\d{4})?|\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}\/\d{1,2}\/\d{2,4})\s*(?:-|–|—|to|through)\s*([A-Za-z]{3,9}\.?\s+\d{1,2}(?:,?\s+\d{4})?|\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}\/\d{1,2}\/\d{2,4})/i
-    );
+    const singleDatePart = `(?:${WEEKDAY_PREFIX}${MONTH_NAME}\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?|\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}|\\d{1,2}\\/\\d{1,2}\\/\\d{2,4})`;
+    const rangeRegex = new RegExp(`(${singleDatePart})\\s*(?:-|–|—|to|through)\\s*(${singleDatePart})`, 'i');
+    const rangeMatch = combined.match(rangeRegex);
     if (rangeMatch) {
       const yearInEnd = rangeMatch[2].match(/(\d{4})/);
       const y = yearInEnd ? parseInt(yearInEnd[1], 10) : refYear;
@@ -212,11 +240,43 @@ export function parseRoverEmail({ subject = '', text = '', html = '', from = '',
     }
   }
 
-  // Fallback if single date found (e.g., Day Care)
+  // Pattern C: Same-month shorthand range (e.g. "Dec 10 - 14, 2026" or "December 10–14")
+  if (!startDate || !endDate) {
+    const sameMonthRegex = new RegExp(
+      `(${MONTH_NAME})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:-|–|—|to)\\s*(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?`,
+      'i'
+    );
+    const sm = combined.match(sameMonthRegex);
+    if (sm) {
+      const month = MONTHS[sm[1].toLowerCase()];
+      const year = sm[4] ? parseInt(sm[4], 10) : refYear;
+      if (month) {
+        startDate = startDate || `${year}-${pad2(month)}-${pad2(parseInt(sm[2], 10))}`;
+        endDate = endDate || `${year}-${pad2(month)}-${pad2(parseInt(sm[3], 10))}`;
+      }
+    }
+  }
+
+  // Pattern D: Fallback — find any standalone dates in the body
+  if (!startDate) {
+    const allDateMatches = combined.match(
+      new RegExp(`${MONTH_NAME}\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?|\\d{1,2}\\/\\d{1,2}\\/\\d{2,4}`, 'gi')
+    );
+    if (allDateMatches && allDateMatches.length > 0) {
+      const parsedDates = allDateMatches.map((d) => parseFlexibleDate(d, refYear)).filter(Boolean);
+      if (parsedDates.length >= 2) {
+        startDate = parsedDates[0];
+        endDate = parsedDates[1];
+      } else if (parsedDates.length === 1) {
+        startDate = parsedDates[0];
+        endDate = parsedDates[0];
+      }
+    }
+  }
+
   if (startDate && !endDate) endDate = startDate;
   if (!startDate && endDate) startDate = endDate;
 
-  // Handle year rollover (e.g., Dec 29 -> Jan 3)
   if (startDate && endDate && endDate < startDate) {
     const [ey, em, ed] = endDate.split('-').map(Number);
     endDate = `${ey + 1}-${pad2(em)}-${pad2(ed)}`;
@@ -224,15 +284,15 @@ export function parseRoverEmail({ subject = '', text = '', html = '', from = '',
 
   // 7. Total Price
   let totalPrice = 0;
-  const priceMatch = plainText.match(/(?:Total(?:\s+Earnings|\s+Payout|\s+Price)?|Your\s+Earnings|Payout|Price)\s*[:：]?\s*\$\s*([0-9]+(?:\.[0-9]{1,2})?)/i);
+  const priceMatch = plainText.match(/(?:Total(?:\s+Earnings|\s+Payout|\s+Price)?|Your\s+Earnings|Payout|Price|Total)\s*[:：]?\s*\n?\s*\$\s*([0-9]+(?:\.[0-9]{1,2})?)/i);
   if (priceMatch) {
     totalPrice = parseFloat(priceMatch[1]);
   }
 
-  // 8. Notes (Feeding / Medication / Care notes)
-  const feedingMatch = plainText.match(/(?:Feeding(?:\s+Instructions|\s+Notes)?|Food)\s*[:：]\s*([^\n]+)/i);
-  const medMatch = plainText.match(/(?:Medication(?:s)?|Med(?:s)?)\s*[:：]\s*([^\n]+)/i);
-  const notesMatch = plainText.match(/(?:Special\s+Notes?|Care\s+Notes?|Message|Notes)\s*[:：]\s*([^\n]+(?:\n(?![A-Z][a-z]+\s*[:：])[^\n]+)*)/i);
+  // 8. Notes
+  const feedingNotes = extractField(plainText, 'Feeding(?:\\s+Instructions|\\s+Notes)?|Food');
+  const medNotes = extractField(plainText, 'Medication(?:s)?|Med(?:s)?');
+  const specialNotes = extractField(plainText, 'Special\\s+Notes?|Care\\s+Notes?|Notes');
 
   const confidenceFields = [
     dogName !== 'Unnamed Dog',
@@ -256,9 +316,9 @@ export function parseRoverEmail({ subject = '', text = '', html = '', from = '',
     end_time: endTime,
     total_price: totalPrice,
     currency: 'USD',
-    feeding_notes: feedingMatch ? feedingMatch[1].trim() : '',
-    medication_notes: medMatch ? medMatch[1].trim() : '',
-    special_notes: notesMatch ? notesMatch[1].trim().slice(0, 800) : '',
+    feeding_notes: feedingNotes,
+    medication_notes: medNotes,
+    special_notes: specialNotes.slice(0, 800),
     raw_email_subject: subject.slice(0, 300),
     raw_email_snippet: plainText.slice(0, 1200),
     parse_confidence: Math.round((confidenceFields / 5) * 100),

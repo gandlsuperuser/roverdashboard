@@ -50,6 +50,7 @@ export async function syncAccountViaImap(accountId) {
   let imported = 0;
   let updated = 0;
   let skipped = 0;
+  const skippedSamples = [];
 
   try {
     await client.connect();
@@ -57,47 +58,80 @@ export async function syncAccountViaImap(accountId) {
 
     try {
       const since = new Date();
-      since.setDate(since.getDate() - 60);
+      since.setDate(since.getDate() - 120);
 
-      const uids = await client.search({
+      // First search specifically for booking/confirmation/stay emails from Rover so chat notifications don't crowd them out
+      let uids = await client.search({
         since,
-        or: [{ from: 'rover.com' }, { subject: 'Rover' }],
+        from: 'rover.com',
       });
 
-      const recentUids = uids.slice(-50);
-      for await (const msg of client.fetch(recentUids, { source: true, envelope: true })) {
-        scanned += 1;
-        const parsedMail = await simpleParser(msg.source);
-        const fromStr = parsedMail.from?.text || '';
-        const subject = parsedMail.subject || '';
-        const text = parsedMail.text || '';
-        const html = typeof parsedMail.html === 'string' ? parsedMail.html : '';
-
-        if (!isRoverBookingEmail({ from: fromStr, subject, text })) {
-          skipped += 1;
-          continue;
-        }
-
-        const bookingData = parseRoverEmail({
-          subject,
-          text,
-          html,
-          from: fromStr,
-          messageId: parsedMail.messageId || `imap-${msg.uid}`,
-          date: parsedMail.date,
+      if (uids.length === 0) {
+        uids = await client.search({
+          since,
+          subject: 'Rover',
         });
+      }
 
-        if (!bookingData.start_date) {
-          skipped += 1;
-          continue;
+      // Fetch envelopes first (very fast) to filter out pure chat messages and pick up to 60 booking-like emails
+      const recentCandidateUids = uids.slice(-200);
+      const priorityUids = [];
+      const fallbackUids = [];
+
+      if (recentCandidateUids.length > 0) {
+        for await (const msg of client.fetch(recentCandidateUids, { envelope: true })) {
+          const subj = msg.envelope?.subject || '';
+          if (/(book|confirm|boarding|stay|itinerary|day\s*care|drop-in|sitting|walking|meet|cancel|request)/i.test(subj)) {
+            priorityUids.push(msg.uid);
+          } else {
+            fallbackUids.push(msg.uid);
+          }
         }
+      }
 
-        const result = await upsertBooking(account.id, {
-          ...bookingData,
-          source: 'imap',
-        });
-        if (result.action === 'created') imported += 1;
-        else updated += 1;
+      const targetUids = (priorityUids.length > 0 ? priorityUids : fallbackUids).slice(-60);
+
+      if (targetUids.length > 0) {
+        for await (const msg of client.fetch(targetUids, { source: true, envelope: true })) {
+          scanned += 1;
+          const parsedMail = await simpleParser(msg.source);
+          const fromStr = parsedMail.from?.text || '';
+          const subject = parsedMail.subject || '';
+          const text = parsedMail.text || '';
+          const html = typeof parsedMail.html === 'string' ? parsedMail.html : '';
+
+          if (!isRoverBookingEmail({ from: fromStr, subject, text, html })) {
+            skipped += 1;
+            if (skippedSamples.length < 5) {
+              skippedSamples.push({ subject, reason: '非订单类邮件' });
+            }
+            continue;
+          }
+
+          const bookingData = parseRoverEmail({
+            subject,
+            text,
+            html,
+            from: fromStr,
+            messageId: parsedMail.messageId || `imap-${msg.uid}`,
+            date: parsedMail.date,
+          });
+
+          if (!bookingData.start_date) {
+            skipped += 1;
+            if (skippedSamples.length < 5) {
+              skippedSamples.push({ subject, reason: '未识别到日期' });
+            }
+            continue;
+          }
+
+          const result = await upsertBooking(account.id, {
+            ...bookingData,
+            source: 'imap',
+          });
+          if (result.action === 'created') imported += 1;
+          else updated += 1;
+        }
       }
     } finally {
       lock.release();
@@ -105,7 +139,7 @@ export async function syncAccountViaImap(accountId) {
 
     await client.logout();
 
-    const summary = `扫描 ${scanned} 封 Rover 邮件：新增 ${imported} 单，更新 ${updated} 单，跳过 ${skipped} 封`;
+    const summary = `扫描 ${scanned} 封 Rover 订单候选邮件：新增 ${imported} 单，更新 ${updated} 单，跳过 ${skipped} 封`;
     await db.run(
       `UPDATE rover_accounts
        SET last_sync_at = datetime('now'), last_sync_status = 'success', last_sync_message = ?
@@ -113,7 +147,7 @@ export async function syncAccountViaImap(accountId) {
       [summary, account.id]
     );
 
-    return { ok: true, scanned, imported, updated, skipped, message: summary };
+    return { ok: true, scanned, imported, updated, skipped, skippedSamples, message: summary };
   } catch (err) {
     await db.run(
       `UPDATE rover_accounts
