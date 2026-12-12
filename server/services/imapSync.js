@@ -23,29 +23,37 @@ async function searchRoverCandidates(client, mailboxName, lookbackDays = 180) {
     const since = new Date();
     since.setDate(since.getDate() - lookbackDays);
 
-    let uids = await client.search({ since, from: 'rover.com' });
+    let uids = await client.search({ since, from: 'rover.com' }, { uid: true });
     if (uids.length === 0) {
-      uids = await client.search({ since, subject: 'Rover' });
+      uids = await client.search({ since, subject: 'Rover' }, { uid: true });
     }
     // If still 0 in last 180 days, search all time
     if (uids.length === 0) {
-      uids = await client.search({ from: 'rover.com' });
+      uids = await client.search({ from: 'rover.com' }, { uid: true });
     }
 
-    const recentUids = uids.slice(-150);
+    const recentUids = uids.slice(-200);
     const priorityUids = [];
     const fallbackUids = [];
 
     if (recentUids.length > 0) {
-      for await (const msg of client.fetch(recentUids, { envelope: true })) {
+      for await (const msg of client.fetch(recentUids, { envelope: true }, { uid: true })) {
         const subj = msg.envelope?.subject || '';
-        if (/(book|confirm|boarding|stay|itinerary|day\s*care|drop-in|sitting|walking|meet|cancel|request|upcoming|reserved)/i.test(subj)) {
+        const isChatOrNoise =
+          /sent you a new message|new message from|declined|expired|leave feedback|trust & safety|written statement/i.test(subj);
+        if (isChatOrNoise) continue;
+
+        if (/^confirmed:|your booking has been cancell?ed|is confirmed|booking.*(modified|updated|cancell?ed)/i.test(subj)) {
           priorityUids.push(msg.uid);
         } else {
           fallbackUids.push(msg.uid);
         }
       }
     }
+
+    // Keep chronological order (oldest -> newest) so cancellation emails cleanly override earlier confirmations!
+    priorityUids.sort((a, b) => a - b);
+    fallbackUids.sort((a, b) => a - b);
 
     return { totalMatched: uids.length, priorityUids, fallbackUids };
   } finally {
@@ -106,7 +114,7 @@ export async function inspectAccountImap(accountId) {
     if (inspectUids.length > 0) {
       const lock = await client.getMailboxLock(mailboxUsed);
       try {
-        for await (const msg of client.fetch(inspectUids, { source: true, envelope: true })) {
+        for await (const msg of client.fetch(inspectUids, { source: true, envelope: true }, { uid: true })) {
           const parsedMail = await simpleParser(msg.source);
           const fromStr = parsedMail.from?.text || '';
           const subject = parsedMail.subject || '';
@@ -190,56 +198,64 @@ export async function syncAccountViaImap(accountId) {
       }
     }
 
-    // Cap at 25 full-body fetches per run so Vercel 30s serverless timeout is never exceeded
+    // Process up to 40 confirmed/cancelled booking emails in chronological order
     const targetUids = (
       searchRes.priorityUids.length > 0 ? searchRes.priorityUids : searchRes.fallbackUids
-    ).slice(-25);
+    ).slice(-40);
 
     if (targetUids.length > 0) {
       const lock = await client.getMailboxLock(mailboxUsed);
+      const fetched = [];
       try {
-        for await (const msg of client.fetch(targetUids, { source: true, envelope: true })) {
-          scanned += 1;
-          const parsedMail = await simpleParser(msg.source);
-          const fromStr = parsedMail.from?.text || '';
-          const subject = parsedMail.subject || '';
-          const text = parsedMail.text || '';
-          const html = typeof parsedMail.html === 'string' ? parsedMail.html : '';
-
-          if (!isRoverBookingEmail({ from: fromStr, subject, text, html })) {
-            skipped += 1;
-            if (skippedSamples.length < 5) {
-              skippedSamples.push({ subject, reason: '非订单类邮件' });
-            }
-            continue;
-          }
-
-          const bookingData = parseRoverEmail({
-            subject,
-            text,
-            html,
-            from: fromStr,
-            messageId: parsedMail.messageId || `imap-${msg.uid}`,
-            date: parsedMail.date,
-          });
-
-          if (!bookingData.start_date) {
-            skipped += 1;
-            if (skippedSamples.length < 5) {
-              skippedSamples.push({ subject, reason: '未识别到日期' });
-            }
-            continue;
-          }
-
-          const result = await upsertBooking(account.id, {
-            ...bookingData,
-            source: 'imap',
-          });
-          if (result.action === 'created') imported += 1;
-          else updated += 1;
+        for await (const msg of client.fetch(targetUids, { source: true, envelope: true }, { uid: true })) {
+          fetched.push({ uid: msg.uid, source: msg.source });
         }
       } finally {
         lock.release();
+      }
+
+      // Strictly process oldest -> newest so cancellations always override earlier confirmations
+      fetched.sort((a, b) => a.uid - b.uid);
+
+      for (const msg of fetched) {
+        scanned += 1;
+        const parsedMail = await simpleParser(msg.source);
+        const fromStr = parsedMail.from?.text || '';
+        const subject = parsedMail.subject || '';
+        const text = parsedMail.text || '';
+        const html = typeof parsedMail.html === 'string' ? parsedMail.html : '';
+
+        if (!isRoverBookingEmail({ from: fromStr, subject, text, html })) {
+          skipped += 1;
+          if (skippedSamples.length < 5) {
+            skippedSamples.push({ subject, reason: '非订单类邮件' });
+          }
+          continue;
+        }
+
+        const bookingData = parseRoverEmail({
+          subject,
+          text,
+          html,
+          from: fromStr,
+          messageId: parsedMail.messageId || `imap-${msg.uid}`,
+          date: parsedMail.date,
+        });
+
+        if (!bookingData.start_date || bookingData.dog_name === 'Unnamed Dog') {
+          skipped += 1;
+          if (skippedSamples.length < 5) {
+            skippedSamples.push({ subject, reason: !bookingData.start_date ? '未识别到日期' : '未识别到狗狗名字' });
+          }
+          continue;
+        }
+
+        const result = await upsertBooking(account.id, {
+          ...bookingData,
+          source: 'imap',
+        });
+        if (result.action === 'created') imported += 1;
+        else updated += 1;
       }
     }
 

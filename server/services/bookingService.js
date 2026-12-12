@@ -105,10 +105,20 @@ export async function upsertBooking(accountId, data) {
     data.external_id ||
     `MAN-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
 
-  const existing = await db.get(
+  let existing = await db.get(
     'SELECT * FROM bookings WHERE account_id = ? AND external_id = ?',
     [accountId, externalId]
   );
+
+  // If this is a Rover cancellation email (which omits the conversation ID), match existing booking by dates + dog name!
+  if (!existing && data.status === 'cancelled' && data.start_date && data.end_date && data.dog_name) {
+    existing = await db.get(
+      `SELECT * FROM bookings
+       WHERE account_id = ? AND start_date = ? AND end_date = ? AND LOWER(dog_name) = LOWER(?)
+       ORDER BY id DESC LIMIT 1`,
+      [accountId, data.start_date, data.end_date, data.dog_name]
+    );
+  }
 
   if (existing) {
     await db.run(
@@ -122,25 +132,25 @@ export async function upsertBooking(accountId, data) {
        WHERE id = ?`,
       [
         data.dog_name || existing.dog_name,
-        data.dog_breed ?? existing.dog_breed,
-        data.dog_age ?? existing.dog_age,
-        data.dog_weight ?? existing.dog_weight,
-        data.owner_name || existing.owner_name,
-        data.owner_phone ?? existing.owner_phone,
+        data.dog_breed || existing.dog_breed,
+        data.dog_age || existing.dog_age,
+        data.dog_weight || existing.dog_weight,
+        data.owner_name && data.owner_name !== 'Rover Client' ? data.owner_name : existing.owner_name,
+        data.owner_phone || existing.owner_phone,
         data.service_type || existing.service_type,
         data.status || existing.status,
         data.start_date || existing.start_date,
         data.start_time || existing.start_time,
         data.end_date || existing.end_date,
         data.end_time || existing.end_time,
-        data.total_price ?? existing.total_price,
+        data.total_price > 0 ? data.total_price : existing.total_price,
         data.currency || existing.currency,
-        data.feeding_notes ?? existing.feeding_notes,
-        data.medication_notes ?? existing.medication_notes,
-        data.special_notes ?? existing.special_notes,
+        data.feeding_notes || existing.feeding_notes,
+        data.medication_notes || existing.medication_notes,
+        data.special_notes || existing.special_notes,
         data.source || existing.source,
-        data.raw_email_subject ?? existing.raw_email_subject,
-        data.raw_email_snippet ?? existing.raw_email_snippet,
+        data.raw_email_subject || existing.raw_email_subject,
+        data.raw_email_snippet || existing.raw_email_snippet,
         existing.id,
       ]
     );
