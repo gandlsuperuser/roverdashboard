@@ -46,6 +46,11 @@ if (isPostgres) {
     connectionString: rawDbUrl,
     ssl: rawDbUrl.includes('localhost') ? false : { rejectUnauthorized: false },
     max: process.env.VERCEL ? 3 : 10,
+    idleTimeoutMillis: 20000,
+    connectionTimeoutMillis: 15000,
+  });
+  pgPool.on('error', (err) => {
+    console.warn('[PG Pool] Idle client error (auto-recovering):', err.message);
   });
 } else if (rawDbUrl) {
   libsqlClient = createClient({
