@@ -180,7 +180,7 @@ export default function App() {
           </div>
         )}
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1680px] w-full mx-auto">
           {health?.runtime === 'vercel-serverless' && health?.database !== 'neon-postgres' && health?.database !== 'libsql' && (
             <div className="mb-4 px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm">
               <span className="font-bold">⚠️ 当前未检测到云端数据库环境变量：</span>

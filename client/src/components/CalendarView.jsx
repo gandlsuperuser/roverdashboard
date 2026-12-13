@@ -138,9 +138,10 @@ export default function CalendarView({ accounts, refreshTick, onSelectBooking, o
       </div>
 
       {/* Calendar + Selected Day Sidebar */}
-      <div className="grid grid-cols-1 xl:grid-cols-4 gap-5">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         {/* Month Grid */}
-        <div className="xl:col-span-3 bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
+        <div className="xl:col-span-9 bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-x-auto">
+          <div className="min-w-[820px]">
           <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50/80">
             {WEEKDAYS.map((w) => (
               <div key={w} className="py-2.5 text-center text-xs font-semibold text-slate-500">
@@ -158,12 +159,12 @@ export default function CalendarView({ accounts, refreshTick, onSelectBooking, o
                 <div
                   key={cell.dateStr}
                   onClick={() => setSelectedDate(cell.dateStr)}
-                  className={`min-h-[124px] p-1.5 flex flex-col cursor-pointer transition-colors ${
+                  className={`min-h-[150px] p-2 flex flex-col cursor-pointer transition-colors ${
                     !cell.inMonth ? 'bg-slate-50/60 text-slate-400' : 'bg-white'
                   } ${isSelected ? 'ring-2 ring-inset ring-emerald-500 bg-emerald-50/20' : 'hover:bg-slate-50/70'}`}
                 >
                   {/* Day number + headcount */}
-                  <div className="flex items-center justify-between px-1 mb-1">
+                  <div className="flex items-center justify-between px-0.5 mb-1.5">
                     <span
                       className={`w-6 h-6 rounded-full text-xs font-semibold flex items-center justify-center ${
                         cell.isToday
@@ -176,14 +177,14 @@ export default function CalendarView({ accounts, refreshTick, onSelectBooking, o
                       {cell.dayNum}
                     </span>
                     {dogs.length > 0 && (
-                      <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px] font-semibold">
+                      <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-bold">
                         {dogs.length} 只
                       </span>
                     )}
                   </div>
 
-                  {/* Dog pills */}
-                  <div className="space-y-1 flex-1 overflow-y-auto max-h-[96px]">
+                  {/* Dog pills — expand cell naturally so EVERY booking is visible without clipping */}
+                  <div className="space-y-1.5 flex-1">
                     {dogs.map((dog) => (
                       <button
                         key={`${cell.dateStr}-${dog.booking_id}`}
@@ -192,9 +193,9 @@ export default function CalendarView({ accounts, refreshTick, onSelectBooking, o
                           e.stopPropagation();
                           openBookingById(dog);
                         }}
-                        className="w-full text-left px-1.5 py-1 rounded-lg border text-[11px] leading-tight transition-transform hover:scale-[1.01] flex flex-col gap-0.5"
+                        className="w-full text-left px-2 py-1.5 rounded-lg border text-[11px] leading-snug transition-transform hover:scale-[1.01] flex flex-col gap-0.5 shadow-2xs"
                         style={{
-                          borderLeftWidth: '3px',
+                          borderLeftWidth: '4px',
                           borderLeftColor: dog.account_color,
                           borderColor: '#e2e8f0',
                           backgroundColor: dog.isDropoffDay
@@ -205,13 +206,13 @@ export default function CalendarView({ accounts, refreshTick, onSelectBooking, o
                         }}
                       >
                         <div className="flex items-center justify-between gap-1">
-                          <span className="font-semibold text-slate-800 truncate">{dog.dog_name}</span>
-                          <span className="shrink-0 px-1 py-0.2 rounded bg-slate-800 text-white text-[9px] font-bold">
+                          <span className="font-semibold text-slate-900 truncate">{dog.dog_name}</span>
+                          <span className="shrink-0 px-1.5 py-0.5 rounded bg-slate-800 text-white text-[9px] font-bold">
                             第{dog.dayNumber}/{dog.totalDays}天
                           </span>
                         </div>
                         {(dog.isDropoffDay || dog.isPickupDay) && (
-                          <div className="flex items-center gap-1 text-[9px] font-semibold">
+                          <div className="flex items-center gap-1.5 text-[10px] font-semibold">
                             {dog.isDropoffDay && (
                               <span className="text-emerald-700">来 {dog.start_time}</span>
                             )}
@@ -227,10 +228,11 @@ export default function CalendarView({ accounts, refreshTick, onSelectBooking, o
               );
             })}
           </div>
+          </div>
         </div>
 
         {/* Selected Date Detail Panel */}
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs flex flex-col overflow-hidden">
+        <div className="xl:col-span-3 xl:sticky xl:top-6 bg-white rounded-2xl border border-slate-200/90 shadow-2xs flex flex-col overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-100 bg-slate-50/70 flex items-center justify-between">
             <div>
               <div className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
