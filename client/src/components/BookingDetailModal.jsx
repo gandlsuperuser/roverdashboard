@@ -230,11 +230,12 @@ export default function BookingDetailModal({ booking, accounts, defaultDate, onC
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-500 mb-1">来狗时间</label>
+                <label className="block text-[11px] text-slate-500 mb-1">来狗时间段</label>
                 <input
-                  type="time"
+                  type="text"
                   value={form.start_time}
                   onChange={(e) => setForm({ ...form, start_time: e.target.value })}
+                  placeholder="09:30-10:30"
                   className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
                 />
               </div>
@@ -249,11 +250,12 @@ export default function BookingDetailModal({ booking, accounts, defaultDate, onC
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-500 mb-1">接走时间</label>
+                <label className="block text-[11px] text-slate-500 mb-1">接走时间段</label>
                 <input
-                  type="time"
+                  type="text"
                   value={form.end_time}
                   onChange={(e) => setForm({ ...form, end_time: e.target.value })}
+                  placeholder="17:00-18:00"
                   className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
                 />
               </div>

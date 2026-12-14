@@ -18,6 +18,13 @@ export function computeStayDayInfo(startDate, endDate, targetDate) {
   };
 }
 
+function extractFirstHHMM(timeStr, fallback) {
+  if (!timeStr) return fallback;
+  const m = String(timeStr).match(/(\d{1,2}):(\d{2})/);
+  if (!m) return fallback;
+  return `${String(m[1]).padStart(2, '0')}:${m[2]}`;
+}
+
 export async function syncAutoRemindersForBooking(bookingId) {
   const booking = await db.get(
     `SELECT b.*, a.name as account_name
@@ -49,18 +56,19 @@ export async function syncAutoRemindersForBooking(bookingId) {
     return `${mins} 分钟后`;
   };
 
-  const dropoffDateTime = new Date(`${booking.start_date}T${booking.start_time || '09:00'}:00`);
+  const dropoffHHMM = extractFirstHHMM(booking.start_time, '09:00');
+  const dropoffDateTime = new Date(`${booking.start_date}T${dropoffHHMM}:00`);
   if (!Number.isNaN(dropoffDateTime.getTime())) {
     for (const mins of dropoffLeads) {
       const remindAt = new Date(dropoffDateTime.getTime() - mins * 60000);
       if (remindAt > now) {
-        const autoKey = `dropoff:${booking.id}:${mins}:${booking.start_date}:${booking.start_time}`;
+        const autoKey = `dropoff:${booking.id}:${mins}:${booking.start_date}:${dropoffHHMM}`;
         const title = `🐾 接狗提醒：${booking.dog_name}（${formatLead(mins)}到达）`;
         const message = [
           `账号：${booking.account_name}`,
           `狗狗：${booking.dog_name}${booking.dog_breed ? ` (${booking.dog_breed})` : ''}`,
           `主人：${booking.owner_name}${booking.owner_phone ? ` · ${booking.owner_phone}` : ''}`,
-          `接狗时间：${booking.start_date} ${booking.start_time || '09:00'}`,
+          `接狗时间：${booking.start_date} ${booking.start_time || '待确认'}`,
           `寄养周期：${booking.start_date} 至 ${booking.end_date}`,
           booking.feeding_notes ? `喂食备注：${booking.feeding_notes}` : null,
           booking.medication_notes && booking.medication_notes !== '无' ? `用药提醒：${booking.medication_notes}` : null,
@@ -75,18 +83,19 @@ export async function syncAutoRemindersForBooking(bookingId) {
     }
   }
 
-  const pickupDateTime = new Date(`${booking.end_date}T${booking.end_time || '18:00'}:00`);
+  const pickupHHMM = extractFirstHHMM(booking.end_time, '18:00');
+  const pickupDateTime = new Date(`${booking.end_date}T${pickupHHMM}:00`);
   if (!Number.isNaN(pickupDateTime.getTime())) {
     for (const mins of pickupLeads) {
       const remindAt = new Date(pickupDateTime.getTime() - mins * 60000);
       if (remindAt > now) {
-        const autoKey = `pickup:${booking.id}:${mins}:${booking.end_date}:${booking.end_time}`;
+        const autoKey = `pickup:${booking.id}:${mins}:${booking.end_date}:${pickupHHMM}`;
         const title = `🏠 送狗/离店提醒：${booking.dog_name}（${formatLead(mins)}离店）`;
         const message = [
           `账号：${booking.account_name}`,
           `狗狗：${booking.dog_name}${booking.dog_breed ? ` (${booking.dog_breed})` : ''}`,
           `主人：${booking.owner_name}${booking.owner_phone ? ` · ${booking.owner_phone}` : ''}`,
-          `接走时间：${booking.end_date} ${booking.end_time || '18:00'}`,
+          `接走时间：${booking.end_date} ${booking.end_time || '待确认'}`,
           `请提前收拾好牵引绳、剩余狗粮及随身物品。`,
         ].join('\n');
 
@@ -180,9 +189,9 @@ export async function upsertBooking(accountId, data) {
       data.service_type || 'Boarding',
       data.status || 'confirmed',
       data.start_date,
-      data.start_time || '09:00',
+      data.start_time ?? '',
       data.end_date || data.start_date,
-      data.end_time || '18:00',
+      data.end_time ?? '',
       Number(data.total_price || 0),
       data.currency || 'USD',
       data.feeding_notes || '',

@@ -1,7 +1,7 @@
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import db from '../db.js';
-import { isRoverBookingEmail, parseRoverEmail, stripHtml } from './emailParser.js';
+import { isRoverBookingEmail, parseRoverEmail, parseRequestTimeEmail, stripHtml } from './emailParser.js';
 import { upsertBooking } from './bookingService.js';
 
 function createImapClient(config) {
@@ -37,15 +37,22 @@ async function searchRoverCandidates(client, mailboxName, lookbackDays = 180) {
       uids = await client.search({ from: 'rover.com' }, { uid: true });
     }
 
-    const recentUids = uids.slice(-200);
+    const recentUids = uids.slice(-300);
     const priorityUids = [];
     const fallbackUids = [];
+    const requestEnvelopes = [];
 
     if (recentUids.length > 0) {
       for await (const msg of client.fetch(recentUids, { envelope: true }, { uid: true })) {
         const subj = msg.envelope?.subject || '';
+
+        if (/sent you a new message about a booking starting|new (?:boarding|day\s*care|drop-in|house sitting|walking) request/i.test(subj)) {
+          requestEnvelopes.push({ uid: msg.uid, subject: subj });
+          continue;
+        }
+
         const isChatOrNoise =
-          /sent you a new message|new message from|declined|expired|leave feedback|trust & safety|written statement/i.test(subj);
+          /new message from|declined|expired|leave feedback|trust & safety|written statement/i.test(subj);
         if (isChatOrNoise) continue;
 
         if (/^confirmed:|your booking has been cancell?ed|is confirmed|booking.*(modified|updated|cancell?ed)/i.test(subj)) {
@@ -59,8 +66,9 @@ async function searchRoverCandidates(client, mailboxName, lookbackDays = 180) {
     // Keep chronological order (oldest -> newest) so cancellation emails cleanly override earlier confirmations!
     priorityUids.sort((a, b) => a - b);
     fallbackUids.sort((a, b) => a - b);
+    requestEnvelopes.sort((a, b) => a.uid - b.uid);
 
-    return { totalMatched: uids.length, priorityUids, fallbackUids };
+    return { totalMatched: uids.length, priorityUids, fallbackUids, requestEnvelopes };
   } finally {
     lock.release();
   }
@@ -222,6 +230,7 @@ export async function syncAccountViaImap(accountId) {
       // Strictly process oldest -> newest so cancellations always override earlier confirmations
       fetched.sort((a, b) => a.uid - b.uid);
 
+      const parsedBookings = [];
       for (const msg of fetched) {
         scanned += 1;
         const parsedMail = await simpleParser(msg.source);
@@ -255,6 +264,68 @@ export async function syncAccountViaImap(accountId) {
           continue;
         }
 
+        parsedBookings.push(bookingData);
+      }
+
+      // Enrich confirmed bookings with exact Drop-off / Pick-up time windows from matching Rover request emails
+      const confirmedNeedTimes = parsedBookings.filter((b) => b.status === 'confirmed' && (!b.start_time || !b.end_time));
+      if (confirmedNeedTimes.length > 0 && searchRes.requestEnvelopes?.length > 0) {
+        const formatMDY = (iso) => {
+          const [y, m, d] = iso.split('-');
+          return `${m}/${d}/${y}`;
+        };
+        const matchedReqUids = [];
+        for (const reqEnv of searchRes.requestEnvelopes) {
+          const subjLower = reqEnv.subject.toLowerCase();
+          const isRelevant = confirmedNeedTimes.some((b) => {
+            const firstWord = (b.owner_name || '').split(/\s+/)[0].toLowerCase();
+            if (!firstWord || firstWord === 'rover') return false;
+            const mdy = formatMDY(b.start_date);
+            return subjLower.includes(firstWord) && (subjLower.includes(mdy) || subjLower.includes('request'));
+          });
+          if (isRelevant) matchedReqUids.push(reqEnv.uid);
+        }
+
+        const timeByShortCode = new Map();
+        const timeByOwnerDate = new Map();
+
+        if (matchedReqUids.length > 0) {
+          const reqLock = await client.getMailboxLock(mailboxUsed);
+          try {
+            for await (const msg of client.fetch(matchedReqUids.slice(-40), { source: true }, { uid: true })) {
+              const parsedMail = await simpleParser(msg.source);
+              const reqTime = parseRequestTimeEmail({
+                subject: parsedMail.subject || '',
+                text: parsedMail.text || '',
+                html: typeof parsedMail.html === 'string' ? parsedMail.html : '',
+              });
+              if (reqTime) {
+                if (reqTime.shortCode) timeByShortCode.set(reqTime.shortCode, reqTime);
+                if (reqTime.owner && reqTime.startDate) {
+                  timeByOwnerDate.set(`${reqTime.owner}|${reqTime.startDate}`, reqTime);
+                }
+              }
+            }
+          } finally {
+            reqLock.release();
+          }
+        }
+
+        for (const b of confirmedNeedTimes) {
+          const ownerKey = `${(b.owner_name || '').toLowerCase()}|${b.start_date}`;
+          const firstWordKey = `${(b.owner_name || '').split(/\s+/)[0].toLowerCase()}|${b.start_date}`;
+          const matched =
+            (b.short_code && timeByShortCode.get(b.short_code)) ||
+            timeByOwnerDate.get(ownerKey) ||
+            timeByOwnerDate.get(firstWordKey);
+          if (matched) {
+            if (matched.startTime) b.start_time = matched.startTime;
+            if (matched.endTime) b.end_time = matched.endTime;
+          }
+        }
+      }
+
+      for (const bookingData of parsedBookings) {
         const result = await upsertBooking(account.id, {
           ...bookingData,
           source: 'imap',

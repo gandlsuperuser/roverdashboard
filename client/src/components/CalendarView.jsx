@@ -205,22 +205,26 @@ export default function CalendarView({ accounts, refreshTick, onSelectBooking, o
                               : '#f8fafc',
                         }}
                       >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="font-semibold text-slate-900 truncate">{dog.dog_name}</span>
+                        {/* Row 1: Full dog name */}
+                        <div className="font-semibold text-slate-900 text-[11px] leading-tight break-words">
+                          {dog.dog_name}
+                        </div>
+                        {/* Row 2: Day badge + real drop-off / pick-up time window */}
+                        <div className="flex flex-wrap items-center gap-1 mt-0.5">
                           <span className="shrink-0 px-1.5 py-0.5 rounded bg-slate-800 text-white text-[9px] font-bold">
                             第{dog.dayNumber}/{dog.totalDays}天
                           </span>
+                          {dog.isDropoffDay && (
+                            <span className="text-[10px] font-semibold text-emerald-700 whitespace-nowrap">
+                              {dog.start_time ? `来 ${dog.start_time}` : '今日来'}
+                            </span>
+                          )}
+                          {dog.isPickupDay && (
+                            <span className="text-[10px] font-semibold text-rose-600 whitespace-nowrap">
+                              {dog.end_time ? `走 ${dog.end_time}` : '今日走'}
+                            </span>
+                          )}
                         </div>
-                        {(dog.isDropoffDay || dog.isPickupDay) && (
-                          <div className="flex items-center gap-1.5 text-[10px] font-semibold">
-                            {dog.isDropoffDay && (
-                              <span className="text-emerald-700">来 {dog.start_time}</span>
-                            )}
-                            {dog.isPickupDay && (
-                              <span className="text-rose-600">走 {dog.end_time}</span>
-                            )}
-                          </div>
-                        )}
                       </button>
                     ))}
                   </div>
@@ -284,12 +288,12 @@ export default function CalendarView({ accounts, refreshTick, onSelectBooking, o
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                     {item.isDropoffDay && (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 font-semibold">
-                        <Clock className="w-3 h-3" /> 今日 {item.start_time} 入住
+                        <Clock className="w-3 h-3" /> {item.start_time ? `今日 ${item.start_time} 入住` : '今日入住'}
                       </span>
                     )}
                     {item.isPickupDay && (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 font-semibold">
-                        <Clock className="w-3 h-3" /> 今日 {item.end_time} 离店
+                        <Clock className="w-3 h-3" /> {item.end_time ? `今日 ${item.end_time} 离店` : '今日离店'}
                       </span>
                     )}
                     {!item.isDropoffDay && !item.isPickupDay && (

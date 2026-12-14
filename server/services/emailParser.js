@@ -22,7 +22,7 @@ function pad2(n) {
   return String(n).padStart(2, '0');
 }
 
-function parseTime12or24(str, fallback = '09:00') {
+function parseTime12or24(str, fallback = '') {
   if (!str) return fallback;
   const m = str.trim().match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)/i) || str.trim().match(/\b(\d{1,2}):(\d{2})\b/);
   if (!m) return fallback;
@@ -33,6 +33,56 @@ function parseTime12or24(str, fallback = '09:00') {
   if (ampm === 'am' && h === 12) h = 0;
   if (h < 0 || h > 23 || min < 0 || min > 59) return fallback;
   return `${pad2(h)}:${pad2(min)}`;
+}
+
+/**
+ * Parse a time window like "Tue, Dec 22 at 9:30 AM - 10:30 AM" or "8:00 AM" into compact "09:30-10:30" or "08:00".
+ */
+export function parseTimeWindow(str) {
+  if (!str) return '';
+  const rangeMatch = str.match(
+    /(\d{1,2}(?::\d{2})?\s*(?:am|pm)|\b\d{1,2}:\d{2}\b)\s*(?:-|–|—|to)\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm)|\b\d{1,2}:\d{2}\b)/i
+  );
+  if (rangeMatch) {
+    const t1 = parseTime12or24(rangeMatch[1], '');
+    const t2 = parseTime12or24(rangeMatch[2], '');
+    if (t1 && t2) return `${t1}-${t2}`;
+    if (t1) return t1;
+  }
+  return parseTime12or24(str, '');
+}
+
+export function extractRoverShortLink(text = '') {
+  const m = text.match(/https?:\/\/r\.rover\.com\/([A-Za-z0-9]+)/i);
+  return m ? m[1] : '';
+}
+
+/**
+ * Extract Drop-off / Pick-up time windows from a Rover "Boarding Request" message email.
+ */
+export function parseRequestTimeEmail({ subject = '', text = '', html = '' }) {
+  const plainText = (text && text.trim().length > 10 ? text : stripHtml(html)).replace(/\r\n/g, '\n');
+  const dropoffLine = extractField(plainText, 'Drop[-\\s]?off');
+  const pickupLine = extractField(plainText, 'Pick[-\\s]?up');
+  if (!dropoffLine && !pickupLine) return null;
+
+  const startTime = parseTimeWindow(dropoffLine);
+  const endTime = parseTimeWindow(pickupLine);
+  if (!startTime && !endTime) return null;
+
+  const shortCode = extractRoverShortLink(plainText);
+  const ownerMatch =
+    subject.match(/^([A-Za-z0-9 .'-]+?)\s+sent\s+you\s+a\s+new\s+message/i) ||
+    subject.match(/from\s+([A-Za-z0-9 .'-]+?)\s*\(/i);
+  const dateMatch = subject.match(/starting\s+(\d{1,2}\/\d{1,2}\/\d{4})/i);
+
+  return {
+    shortCode,
+    owner: ownerMatch ? ownerMatch[1].trim().toLowerCase() : '',
+    startDate: dateMatch ? parseFlexibleDate(dateMatch[1]) : parseFlexibleDate(dropoffLine),
+    startTime,
+    endTime,
+  };
 }
 
 function parseFlexibleDate(str, referenceYear = new Date().getFullYear()) {
@@ -217,19 +267,19 @@ export function parseRoverEmail({ subject = '', text = '', html = '', from = '',
   // 6. Dates & Times
   let startDate = null;
   let endDate = null;
-  let startTime = '09:00';
-  let endTime = '18:00';
+  let startTime = '';
+  let endTime = '';
 
   const dropoffVal = extractField(plainText, 'Drop[-\\s]?off|Check[-\\s]?in|Start(?:\\s+Date)?|Arrival');
   const pickupVal = extractField(plainText, 'Pick[-\\s]?up|Check[-\\s]?out|End(?:\\s+Date)?|Departure');
 
   if (dropoffVal) {
     startDate = parseFlexibleDate(dropoffVal, refYear);
-    startTime = parseTime12or24(dropoffVal, '09:00');
+    startTime = parseTimeWindow(dropoffVal);
   }
   if (pickupVal) {
     endDate = parseFlexibleDate(pickupVal, refYear);
-    endTime = parseTime12or24(pickupVal, '18:00');
+    endTime = parseTimeWindow(pickupVal);
   }
 
   // Pattern B: Date range (e.g. "Dates: Dec 26, 2026 - Jan 1, 2027" or "from 12/26/2026 to 01/01/2027")
@@ -301,6 +351,7 @@ export function parseRoverEmail({ subject = '', text = '', html = '', from = '',
 
   return {
     external_id: externalId,
+    short_code: extractRoverShortLink(plainText),
     dog_name: dogName,
     dog_breed: dogBreed,
     owner_name: ownerName,
