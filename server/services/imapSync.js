@@ -5,7 +5,7 @@ import { isRoverBookingEmail, parseRoverEmail, stripHtml } from './emailParser.j
 import { upsertBooking } from './bookingService.js';
 
 function createImapClient(config) {
-  return new ImapFlow({
+  const client = new ImapFlow({
     host: config.imap_host || 'imap.gmail.com',
     port: Number(config.imap_port || 993),
     secure: config.imap_secure !== 0 && config.imap_secure !== false,
@@ -15,6 +15,11 @@ function createImapClient(config) {
     },
     logger: false,
   });
+  // Prevent unhandled 'error' events on transient Gmail socket timeouts
+  client.on('error', (err) => {
+    console.warn('[ImapFlow] Connection error:', err.message);
+  });
+  return client;
 }
 
 async function searchRoverCandidates(client, mailboxName, lookbackDays = 180) {
