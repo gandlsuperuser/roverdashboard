@@ -1,7 +1,7 @@
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import db from '../db.js';
-import { isRoverBookingEmail, parseRoverEmail, parseRequestTimeEmail, stripHtml } from './emailParser.js';
+import { isRoverBookingEmail, parseRoverEmail, parseRequestTimeEmail, parseStayMessageEmail, stripHtml } from './emailParser.js';
 import { upsertBooking } from './bookingService.js';
 
 function createImapClient(config) {
@@ -22,25 +22,25 @@ function createImapClient(config) {
   return client;
 }
 
-async function searchRoverCandidates(client, mailboxName, lookbackDays = 180) {
+async function searchRoverCandidates(client, mailboxName, lookbackDays = 365) {
   const lock = await client.getMailboxLock(mailboxName);
   try {
     const since = new Date();
     since.setDate(since.getDate() - lookbackDays);
 
-    let uids = await client.search({ since, from: 'rover.com' }, { uid: true });
-    if (uids.length === 0) {
-      uids = await client.search({ since, subject: 'Rover' }, { uid: true });
-    }
-    // If still 0 in last 180 days, search all time
-    if (uids.length === 0) {
-      uids = await client.search({ from: 'rover.com' }, { uid: true });
-    }
+    // Server-side targeted search across 365 days so chat emails NEVER crowd out older confirmed bookings!
+    const [confirmedUids, cancelledUids, modifiedUids, allRecentUids] = await Promise.all([
+      client.search({ since, from: 'rover.com', subject: 'Confirmed:' }, { uid: true }).catch(() => []),
+      client.search({ since, from: 'rover.com', subject: 'cancelled' }, { uid: true }).catch(() => []),
+      client.search({ since, from: 'rover.com', subject: 'modified' }, { uid: true }).catch(() => []),
+      client.search({ since: new Date(Date.now() - 180 * 86400000), from: 'rover.com' }, { uid: true }).catch(() => []),
+    ]);
 
-    const recentUids = uids.slice(-300);
-    const priorityUids = [];
+    const prioritySet = new Set([...confirmedUids, ...cancelledUids, ...modifiedUids]);
+    const recentUids = allRecentUids.slice(-300);
     const fallbackUids = [];
     const requestEnvelopes = [];
+    const stayMessageByKey = new Map();
 
     if (recentUids.length > 0) {
       for await (const msg of client.fetch(recentUids, { envelope: true }, { uid: true })) {
@@ -51,24 +51,39 @@ async function searchRoverCandidates(client, mailboxName, lookbackDays = 180) {
           continue;
         }
 
+        // Track unique active-stay message threads ("New message from Richard about Maya's stay")
+        const stayMsgMatch = subj.match(/^New\s+message\s+from\s+(.+?)\s+about\s+(.+?)'s\s+stay/i);
+        if (stayMsgMatch) {
+          const key = `${stayMsgMatch[1].trim().toLowerCase()}|${stayMsgMatch[2].trim().toLowerCase()}`;
+          // Keep the latest UID for each (owner, dog) pair
+          stayMessageByKey.set(key, { uid: msg.uid, subject: subj });
+          continue;
+        }
+
         const isChatOrNoise =
-          /new message from|declined|expired|leave feedback|trust & safety|written statement/i.test(subj);
+          /declined|expired|leave feedback|trust & safety|written statement/i.test(subj);
         if (isChatOrNoise) continue;
 
         if (/^confirmed:|your booking has been cancell?ed|is confirmed|booking.*(modified|updated|cancell?ed)/i.test(subj)) {
-          priorityUids.push(msg.uid);
+          prioritySet.add(msg.uid);
         } else {
           fallbackUids.push(msg.uid);
         }
       }
     }
 
-    // Keep chronological order (oldest -> newest) so cancellation emails cleanly override earlier confirmations!
-    priorityUids.sort((a, b) => a - b);
+    const priorityUids = Array.from(prioritySet).sort((a, b) => a - b);
     fallbackUids.sort((a, b) => a - b);
     requestEnvelopes.sort((a, b) => a.uid - b.uid);
+    const stayMessageEnvelopes = Array.from(stayMessageByKey.values()).sort((a, b) => a.uid - b.uid);
 
-    return { totalMatched: uids.length, priorityUids, fallbackUids, requestEnvelopes };
+    return {
+      totalMatched: Math.max(allRecentUids.length, priorityUids.length),
+      priorityUids,
+      fallbackUids,
+      requestEnvelopes,
+      stayMessageEnvelopes,
+    };
   } finally {
     lock.release();
   }
@@ -332,6 +347,47 @@ export async function syncAccountViaImap(accountId) {
         });
         if (result.action === 'created') imported += 1;
         else updated += 1;
+      }
+
+      // Fallback: recover any active confirmed stays whose original "Confirmed:" email was archived/deleted
+      // by checking unique "New message from <Owner> about <Dog>'s stay" threads!
+      if (searchRes.stayMessageEnvelopes?.length > 0) {
+        const stayUids = searchRes.stayMessageEnvelopes.slice(-20).map((e) => e.uid);
+        const stayLock = await client.getMailboxLock(mailboxUsed);
+        const stayMsgs = [];
+        try {
+          for await (const msg of client.fetch(stayUids, { source: true }, { uid: true })) {
+            stayMsgs.push({ uid: msg.uid, source: msg.source });
+          }
+        } finally {
+          stayLock.release();
+        }
+
+        for (const msg of stayMsgs) {
+          const parsedMail = await simpleParser(msg.source);
+          const stayBooking = parseStayMessageEmail({
+            subject: parsedMail.subject || '',
+            text: parsedMail.text || '',
+            html: typeof parsedMail.html === 'string' ? parsedMail.html : '',
+          });
+          if (!stayBooking) continue;
+
+          // Only insert if no booking already exists for this (account, start_date, end_date, dog_name)
+          const alreadyExists = await db.get(
+            `SELECT id FROM bookings
+             WHERE account_id = ? AND start_date = ? AND end_date = ? AND LOWER(dog_name) = LOWER(?)
+             LIMIT 1`,
+            [account.id, stayBooking.start_date, stayBooking.end_date, stayBooking.dog_name]
+          );
+          if (!alreadyExists) {
+            const result = await upsertBooking(account.id, {
+              ...stayBooking,
+              source: 'imap',
+            });
+            if (result.action === 'created') imported += 1;
+            else updated += 1;
+          }
+        }
       }
     }
 

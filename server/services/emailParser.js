@@ -58,6 +58,58 @@ export function extractRoverShortLink(text = '') {
 }
 
 /**
+ * Parse a Rover active-stay message email:
+ * Subject: "New message from Richard about Maya's stay"
+ * Body:    "Richard sent you a message about a stay from 12/16/2026 to 12/24/2026."
+ * Rover only sends this template (with a start->end date range and NO "Book this stay" CTA) for CONFIRMED stays.
+ */
+export function parseStayMessageEmail({ subject = '', text = '', html = '' }) {
+  const subjMatch = subject.match(/^New\s+message\s+from\s+(.+?)\s+about\s+(.+?)'s\s+stay/i);
+  if (!subjMatch) return null;
+
+  const plainText = (text && text.trim().length > 10 ? text : stripHtml(html)).replace(/\r\n/g, '\n');
+  if (/Book\s+this\s+stay/i.test(plainText)) return null;
+
+  const rangeMatch = plainText.match(
+    /about\s+a\s+stay\s+from\s+(\d{1,2}\/\d{1,2}\/\d{4})\s+to\s+(\d{1,2}\/\d{1,2}\/\d{4})/i
+  );
+  if (!rangeMatch) return null;
+
+  const startDate = parseFlexibleDate(rangeMatch[1]);
+  const endDate = parseFlexibleDate(rangeMatch[2]);
+  if (!startDate || !endDate) return null;
+
+  const ownerName = subjMatch[1].trim();
+  const dogName = subjMatch[2].trim();
+  const shortCode = extractRoverShortLink(plainText);
+  const externalId = shortCode
+    ? `ROVER-STAY-${shortCode.toUpperCase()}`
+    : `ROVER-STAY-${crypto.createHash('sha1').update(`${ownerName}|${dogName}|${startDate}|${endDate}`).digest('hex').slice(0, 10).toUpperCase()}`;
+
+  return {
+    external_id: externalId,
+    short_code: shortCode,
+    dog_name: dogName,
+    dog_breed: '',
+    owner_name: ownerName,
+    owner_phone: '',
+    service_type: 'Boarding',
+    status: 'confirmed',
+    start_date: startDate,
+    start_time: '',
+    end_date: endDate,
+    end_time: '',
+    total_price: 0,
+    currency: 'USD',
+    feeding_notes: '',
+    medication_notes: '',
+    special_notes: '通过 Rover 在途订单对话邮件自动发现（原始确认邮件不在收件箱内）',
+    raw_email_subject: subject.slice(0, 300),
+    raw_email_snippet: plainText.slice(0, 1200),
+  };
+}
+
+/**
  * Extract Drop-off / Pick-up time windows from a Rover "Boarding Request" message email.
  */
 export function parseRequestTimeEmail({ subject = '', text = '', html = '' }) {
