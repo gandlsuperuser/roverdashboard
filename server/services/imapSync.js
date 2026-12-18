@@ -4,6 +4,16 @@ import db from '../db.js';
 import { isRoverBookingEmail, parseRoverEmail, parseRequestTimeEmail, parseStayMessageEmail, stripHtml } from './emailParser.js';
 import { upsertBooking } from './bookingService.js';
 
+function normalizeDogSet(name = '') {
+  return String(name)
+    .toLowerCase()
+    .split(/\s*(?:,|&|\band\b)\s*/i)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .sort()
+    .join('|');
+}
+
 function createImapClient(config) {
   const client = new ImapFlow({
     host: config.imap_host || 'imap.gmail.com',
@@ -372,12 +382,19 @@ export async function syncAccountViaImap(accountId) {
           });
           if (!stayBooking) continue;
 
-          // Only insert if no booking already exists for this (account, start_date, end_date, dog_name)
-          const alreadyExists = await db.get(
-            `SELECT id FROM bookings
-             WHERE account_id = ? AND start_date = ? AND end_date = ? AND LOWER(dog_name) = LOWER(?)
-             LIMIT 1`,
-            [account.id, stayBooking.start_date, stayBooking.end_date, stayBooking.dog_name]
+          // Only insert if no booking already exists for this (account, start_date, end_date)
+          // matching either normalized pet names (handles "Schmidt and Lady" vs "Lady and Schmidt") OR same owner
+          const sameDateRows = await db.all(
+            `SELECT id, dog_name, owner_name FROM bookings
+             WHERE account_id = ? AND start_date = ? AND end_date = ?`,
+            [account.id, stayBooking.start_date, stayBooking.end_date]
+          );
+          const stayDogNorm = normalizeDogSet(stayBooking.dog_name);
+          const stayOwnerLower = (stayBooking.owner_name || '').trim().toLowerCase();
+          const alreadyExists = sameDateRows.some(
+            (r) =>
+              normalizeDogSet(r.dog_name) === stayDogNorm ||
+              (stayOwnerLower && (r.owner_name || '').trim().toLowerCase() === stayOwnerLower)
           );
           if (!alreadyExists) {
             const result = await upsertBooking(account.id, {
