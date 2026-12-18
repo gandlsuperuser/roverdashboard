@@ -196,32 +196,44 @@ export default function CalendarView({ accounts, refreshTick, onSelectBooking, o
                         className="w-full text-left px-2 py-1.5 rounded-lg border text-[11px] leading-snug transition-transform hover:scale-[1.01] flex flex-col gap-0.5 shadow-2xs"
                         style={{
                           borderLeftWidth: '4px',
-                          borderLeftColor: dog.account_color,
-                          borderColor: '#e2e8f0',
-                          backgroundColor: dog.isDropoffDay
-                            ? '#ecfdf5'
-                            : dog.isPickupDay
-                              ? '#fff1f2'
-                              : '#f8fafc',
+                          borderLeftColor: dog.needs_pickup ? '#ea580c' : dog.account_color,
+                          borderColor: dog.needs_pickup ? '#fdba74' : '#e2e8f0',
+                          backgroundColor: dog.needs_pickup && (dog.isDropoffDay || dog.isPickupDay)
+                            ? '#fff7ed'
+                            : dog.isDropoffDay
+                              ? '#ecfdf5'
+                              : dog.isPickupDay
+                                ? '#fff1f2'
+                                : '#f8fafc',
                         }}
                       >
-                        {/* Row 1: Full dog name */}
-                        <div className="font-semibold text-slate-900 text-[11px] leading-tight break-words">
-                          {dog.dog_name}
+                        {/* Row 1: Full dog name + self-pickup indicator */}
+                        <div className="flex items-center gap-1 font-semibold text-slate-900 text-[11px] leading-tight break-words">
+                          {dog.needs_pickup && <span title="需要我们自己上门接送">🚗</span>}
+                          <span>{dog.dog_name}</span>
                         </div>
                         {/* Row 2: Day badge + real drop-off / pick-up time window */}
                         <div className="flex flex-wrap items-center gap-1 mt-0.5">
                           <span className="shrink-0 px-1.5 py-0.5 rounded bg-slate-800 text-white text-[9px] font-bold">
                             第{dog.dayNumber}/{dog.totalDays}天
                           </span>
+                          {dog.needs_pickup && !dog.isDropoffDay && !dog.isPickupDay && (
+                            <span className="px-1 py-0.5 rounded bg-orange-100 text-orange-800 text-[9px] font-bold">
+                              自接送
+                            </span>
+                          )}
                           {dog.isDropoffDay && (
-                            <span className="text-[10px] font-semibold text-emerald-700 whitespace-nowrap">
-                              {dog.start_time ? `来 ${dog.start_time}` : '今日来'}
+                            <span className={`text-[10px] font-bold whitespace-nowrap ${dog.needs_pickup ? 'text-orange-700' : 'text-emerald-700'}`}>
+                              {dog.needs_pickup
+                                ? (dog.start_time ? `去接 ${dog.start_time}` : '今日去接')
+                                : (dog.start_time ? `来 ${dog.start_time}` : '今日来')}
                             </span>
                           )}
                           {dog.isPickupDay && (
-                            <span className="text-[10px] font-semibold text-rose-600 whitespace-nowrap">
-                              {dog.end_time ? `走 ${dog.end_time}` : '今日走'}
+                            <span className={`text-[10px] font-bold whitespace-nowrap ${dog.needs_pickup ? 'text-orange-700' : 'text-rose-600'}`}>
+                              {dog.needs_pickup
+                                ? (dog.end_time ? `送回 ${dog.end_time}` : '今日送回')
+                                : (dog.end_time ? `走 ${dog.end_time}` : '今日走')}
                             </span>
                           )}
                         </div>
@@ -286,14 +298,19 @@ export default function CalendarView({ accounts, refreshTick, onSelectBooking, o
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    {item.needs_pickup && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-orange-100 text-orange-800 font-bold">
+                        🚗 需上门接送
+                      </span>
+                    )}
                     {item.isDropoffDay && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 font-semibold">
-                        <Clock className="w-3 h-3" /> {item.start_time ? `今日 ${item.start_time} 入住` : '今日入住'}
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold ${item.needs_pickup ? 'bg-orange-100 text-orange-800' : 'bg-emerald-100 text-emerald-800'}`}>
+                        <Clock className="w-3 h-3" /> {item.needs_pickup ? (item.start_time ? `今日 ${item.start_time} 去接` : '今日去接') : (item.start_time ? `今日 ${item.start_time} 入住` : '今日入住')}
                       </span>
                     )}
                     {item.isPickupDay && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 font-semibold">
-                        <Clock className="w-3 h-3" /> {item.end_time ? `今日 ${item.end_time} 离店` : '今日离店'}
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold ${item.needs_pickup ? 'bg-orange-100 text-orange-800' : 'bg-rose-100 text-rose-800'}`}>
+                        <Clock className="w-3 h-3" /> {item.needs_pickup ? (item.end_time ? `今日 ${item.end_time} 送回` : '今日送回') : (item.end_time ? `今日 ${item.end_time} 离店` : '今日离店')}
                       </span>
                     )}
                     {!item.isDropoffDay && !item.isPickupDay && (

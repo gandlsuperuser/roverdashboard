@@ -196,6 +196,7 @@ const POSTGRES_SCHEMA = `
     feeding_notes TEXT DEFAULT '',
     medication_notes TEXT DEFAULT '',
     special_notes TEXT DEFAULT '',
+    needs_pickup INTEGER DEFAULT 0,
     source TEXT DEFAULT 'manual',
     raw_email_subject TEXT DEFAULT '',
     raw_email_snippet TEXT DEFAULT '',
@@ -299,6 +300,7 @@ const SQLITE_SCHEMA = `
     feeding_notes TEXT DEFAULT '',
     medication_notes TEXT DEFAULT '',
     special_notes TEXT DEFAULT '',
+    needs_pickup INTEGER DEFAULT 0,
     source TEXT DEFAULT 'manual',
     raw_email_subject TEXT DEFAULT '',
     raw_email_snippet TEXT DEFAULT '',
@@ -366,6 +368,16 @@ export function initDatabase() {
   if (initPromise) return initPromise;
   initPromise = (async () => {
     await db.exec(isPostgres ? POSTGRES_SCHEMA : SQLITE_SCHEMA);
+    // Safe migration for existing databases: add needs_pickup column if missing
+    try {
+      await db.run(
+        isPostgres
+          ? 'ALTER TABLE bookings ADD COLUMN IF NOT EXISTS needs_pickup INTEGER DEFAULT 0'
+          : 'ALTER TABLE bookings ADD COLUMN needs_pickup INTEGER DEFAULT 0'
+      );
+    } catch {
+      // Column already exists
+    }
     await db.run('INSERT OR IGNORE INTO reminder_settings (id) VALUES (1)');
 
     const countRow = await db.get('SELECT COUNT(*) as cnt FROM rover_accounts');

@@ -190,6 +190,7 @@ router.get('/calendar', async (req, res, next) => {
           feeding_notes: b.feeding_notes,
           medication_notes: b.medication_notes,
           special_notes: b.special_notes,
+          needs_pickup: Boolean(b.needs_pickup),
           ...stay,
         });
       }
@@ -227,7 +228,7 @@ router.put('/:id', async (req, res, next) => {
       'account_id', 'dog_name', 'dog_breed', 'dog_age', 'dog_weight',
       'owner_name', 'owner_phone', 'service_type', 'status',
       'start_date', 'start_time', 'end_date', 'end_time',
-      'total_price', 'currency', 'feeding_notes', 'medication_notes', 'special_notes',
+      'total_price', 'currency', 'feeding_notes', 'medication_notes', 'special_notes', 'needs_pickup',
     ];
 
     const updates = {};
@@ -241,7 +242,7 @@ router.put('/:id', async (req, res, next) => {
         owner_name = ?, owner_phone = ?, service_type = ?, status = ?,
         start_date = ?, start_time = ?, end_date = ?, end_time = ?,
         total_price = ?, currency = ?, feeding_notes = ?, medication_notes = ?, special_notes = ?,
-        updated_at = datetime('now')
+        needs_pickup = ?, updated_at = datetime('now')
        WHERE id = ?`,
       [
         Number(updates.account_id), updates.dog_name, updates.dog_breed, updates.dog_age, updates.dog_weight,
@@ -249,6 +250,7 @@ router.put('/:id', async (req, res, next) => {
         updates.start_date, updates.start_time, updates.end_date, updates.end_time,
         Number(updates.total_price || 0), updates.currency,
         updates.feeding_notes, updates.medication_notes, updates.special_notes,
+        updates.needs_pickup ? 1 : 0,
         existing.id,
       ]
     );

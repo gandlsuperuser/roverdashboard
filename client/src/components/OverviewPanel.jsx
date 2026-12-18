@@ -123,6 +123,11 @@ export default function OverviewPanel({ summary, onSelectBooking, onNavigate, on
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-base font-bold text-slate-900">{dog.dog_name}</span>
+                          {Boolean(dog.needs_pickup) && (
+                            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-orange-100 text-orange-800 border border-orange-200">
+                              🚗 需上门接送
+                            </span>
+                          )}
                           {dog.dog_breed && (
                             <span className="text-xs text-slate-500">({dog.dog_breed})</span>
                           )}

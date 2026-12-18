@@ -346,6 +346,7 @@ export async function syncAccountViaImap(accountId) {
           if (matched) {
             if (matched.startTime) b.start_time = matched.startTime;
             if (matched.endTime) b.end_time = matched.endTime;
+            if (matched.needsPickup) b.needs_pickup = 1;
           }
         }
       }

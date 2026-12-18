@@ -63,7 +63,8 @@ export async function syncAutoRemindersForBooking(bookingId) {
       const remindAt = new Date(dropoffDateTime.getTime() - mins * 60000);
       if (remindAt > now) {
         const autoKey = `dropoff:${booking.id}:${mins}:${booking.start_date}:${dropoffHHMM}`;
-        const title = `🐾 接狗提醒：${booking.dog_name}（${formatLead(mins)}到达）`;
+        const pickupPrefix = booking.needs_pickup ? '🚗【需上门自接】' : '🐾 接狗提醒：';
+        const title = `${pickupPrefix}${booking.dog_name}（${formatLead(mins)}）`;
         const message = [
           `账号：${booking.account_name}`,
           `狗狗：${booking.dog_name}${booking.dog_breed ? ` (${booking.dog_breed})` : ''}`,
@@ -90,7 +91,8 @@ export async function syncAutoRemindersForBooking(bookingId) {
       const remindAt = new Date(pickupDateTime.getTime() - mins * 60000);
       if (remindAt > now) {
         const autoKey = `pickup:${booking.id}:${mins}:${booking.end_date}:${pickupHHMM}`;
-        const title = `🏠 送狗/离店提醒：${booking.dog_name}（${formatLead(mins)}离店）`;
+        const returnPrefix = booking.needs_pickup ? '🚗【需上门送回】' : '🏠 送狗/离店提醒：';
+        const title = `${returnPrefix}${booking.dog_name}（${formatLead(mins)}）`;
         const message = [
           `账号：${booking.account_name}`,
           `狗狗：${booking.dog_name}${booking.dog_breed ? ` (${booking.dog_breed})` : ''}`,
@@ -136,7 +138,7 @@ export async function upsertBooking(accountId, data) {
         owner_name = ?, owner_phone = ?, service_type = ?, status = ?,
         start_date = ?, start_time = ?, end_date = ?, end_time = ?,
         total_price = ?, currency = ?, feeding_notes = ?, medication_notes = ?, special_notes = ?,
-        source = ?, raw_email_subject = ?, raw_email_snippet = ?,
+        needs_pickup = ?, source = ?, raw_email_subject = ?, raw_email_snippet = ?,
         updated_at = datetime('now')
        WHERE id = ?`,
       [
@@ -157,6 +159,7 @@ export async function upsertBooking(accountId, data) {
         data.feeding_notes || existing.feeding_notes,
         data.medication_notes || existing.medication_notes,
         data.special_notes || existing.special_notes,
+        data.needs_pickup !== undefined ? (data.needs_pickup ? 1 : 0) : (existing.needs_pickup ? 1 : 0),
         data.source || existing.source,
         data.raw_email_subject || existing.raw_email_subject,
         data.raw_email_snippet || existing.raw_email_snippet,
@@ -175,8 +178,8 @@ export async function upsertBooking(accountId, data) {
       owner_name, owner_phone, service_type, status,
       start_date, start_time, end_date, end_time,
       total_price, currency, feeding_notes, medication_notes, special_notes,
-      source, raw_email_subject, raw_email_snippet
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      needs_pickup, source, raw_email_subject, raw_email_snippet
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       accountId,
       externalId,
@@ -197,6 +200,7 @@ export async function upsertBooking(accountId, data) {
       data.feeding_notes || '',
       data.medication_notes || '',
       data.special_notes || '',
+      data.needs_pickup ? 1 : 0,
       data.source || 'manual',
       data.raw_email_subject || '',
       data.raw_email_snippet || '',

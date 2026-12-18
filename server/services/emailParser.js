@@ -118,9 +118,16 @@ export function parseRequestTimeEmail({ subject = '', text = '', html = '' }) {
   const pickupLine = extractField(plainText, 'Pick[-\\s]?up');
   if (!dropoffLine && !pickupLine) return null;
 
-  const startTime = parseTimeWindow(dropoffLine);
-  const endTime = parseTimeWindow(pickupLine);
-  if (!startTime && !endTime) return null;
+  const dropoffDate = parseFlexibleDate(dropoffLine);
+  const pickupDate = parseFlexibleDate(pickupLine);
+  const explicitPickupAddon = /requested\s+pick[-\s]?up\s+and\s+drop[-\s]?off/i.test(plainText);
+  const reversedDates = Boolean(pickupDate && dropoffDate && pickupDate < dropoffDate);
+  const needsPickup = explicitPickupAddon || reversedDates;
+
+  // When sitter does pick-up & drop-off, Rover puts Pick-up on start_date and Drop-off on end_date!
+  const startTime = needsPickup ? parseTimeWindow(pickupLine) : parseTimeWindow(dropoffLine);
+  const endTime = needsPickup ? parseTimeWindow(dropoffLine) : parseTimeWindow(pickupLine);
+  if (!startTime && !endTime && !needsPickup) return null;
 
   const shortCode = extractRoverShortLink(plainText);
   const ownerMatch =
@@ -131,9 +138,10 @@ export function parseRequestTimeEmail({ subject = '', text = '', html = '' }) {
   return {
     shortCode,
     owner: ownerMatch ? ownerMatch[1].trim().toLowerCase() : '',
-    startDate: dateMatch ? parseFlexibleDate(dateMatch[1]) : parseFlexibleDate(dropoffLine),
+    startDate: dateMatch ? parseFlexibleDate(dateMatch[1]) : (needsPickup ? pickupDate : dropoffDate),
     startTime,
     endTime,
+    needsPickup,
   };
 }
 

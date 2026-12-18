@@ -132,7 +132,14 @@ export default function BookingsView({ accounts, refreshTick, onSelectBooking, o
                     className="hover:bg-slate-50/80 cursor-pointer transition-colors"
                   >
                     <td className="py-3.5 px-4">
-                      <div className="font-bold text-slate-900">{b.dog_name}</div>
+                      <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                        <span>{b.dog_name}</span>
+                        {Boolean(b.needs_pickup) && (
+                          <span className="px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 text-[10px] font-bold">
+                            🚗 自接送
+                          </span>
+                        )}
+                      </div>
                       <div className="text-xs text-slate-500">{b.dog_breed || b.service_type}</div>
                     </td>
                     <td className="py-3.5 px-4">

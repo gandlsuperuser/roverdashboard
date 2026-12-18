@@ -30,6 +30,7 @@ export default function BookingDetailModal({ booking, accounts, defaultDate, onC
     feeding_notes: booking?.feeding_notes || '',
     medication_notes: booking?.medication_notes || '',
     special_notes: booking?.special_notes || '',
+    needs_pickup: Boolean(booking?.needs_pickup),
   });
 
   const [saving, setSaving] = useState(false);
@@ -214,9 +215,20 @@ export default function BookingDetailModal({ booking, accounts, defaultDate, onC
 
           {/* Schedule & Price */}
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-              <Calendar className="w-4 h-4 text-emerald-600" />
-              接狗 & 送狗时间（保存后自动生成接送提醒）
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                <Calendar className="w-4 h-4 text-emerald-600" />
+                接狗 & 送狗时间（保存后自动生成接送提醒）
+              </div>
+              <label className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-orange-50 border border-orange-200 text-xs font-semibold text-orange-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.needs_pickup)}
+                  onChange={(e) => setForm({ ...form, needs_pickup: e.target.checked })}
+                  className="accent-orange-600"
+                />
+                🚗 需要我们自己上门接送
+              </label>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
               <div className="col-span-2 sm:col-span-1">

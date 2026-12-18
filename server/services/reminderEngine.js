@@ -37,8 +37,9 @@ export async function buildDailyDigest(dateStr = formatDateLocal(new Date())) {
     lines.push('【今日在店清单】');
     for (const b of enriched) {
       const tags = [b.stay.dayLabel];
-      if (b.stay.isDropoffDay) tags.push(`今日 ${b.start_time || '09:00'} 来`);
-      if (b.stay.isPickupDay) tags.push(`今日 ${b.end_time || '18:00'} 走`);
+      if (b.needs_pickup) tags.push('🚗 需上门接送');
+      if (b.stay.isDropoffDay) tags.push(`${b.needs_pickup ? '今日去接' : '今日来'} ${b.start_time || ''}`.trim());
+      if (b.stay.isPickupDay) tags.push(`${b.needs_pickup ? '今日送回' : '今日走'} ${b.end_time || ''}`.trim());
       lines.push(`• ${b.dog_name}（${b.account_name}）- ${tags.join(' | ')}`);
       if (b.medication_notes && b.medication_notes !== '无') {
         lines.push(`   💊 用药：${b.medication_notes}`);
