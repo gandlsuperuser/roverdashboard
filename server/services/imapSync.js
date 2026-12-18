@@ -38,25 +38,33 @@ async function searchRoverCandidates(client, mailboxName, lookbackDays = 365) {
     const since = new Date();
     since.setDate(since.getDate() - lookbackDays);
 
-    // Server-side targeted search across 365 days so chat emails NEVER crowd out older confirmed bookings!
-    const [confirmedUids, cancelledUids, modifiedUids, allRecentUids] = await Promise.all([
+    // Server-side targeted search across 365 days so chat emails NEVER crowd out older confirmed bookings or pick-up requests!
+    const since180 = new Date(Date.now() - 180 * 86400000);
+    const [confirmedUids, cancelledUids, modifiedUids, bookingStartReqUids, pickupReqUids, allRecentUids] = await Promise.all([
       client.search({ since, from: 'rover.com', subject: 'Confirmed:' }, { uid: true }).catch(() => []),
       client.search({ since, from: 'rover.com', subject: 'cancelled' }, { uid: true }).catch(() => []),
       client.search({ since, from: 'rover.com', subject: 'modified' }, { uid: true }).catch(() => []),
-      client.search({ since: new Date(Date.now() - 180 * 86400000), from: 'rover.com' }, { uid: true }).catch(() => []),
+      client.search({ since: since180, from: 'rover.com', subject: 'about a booking starting' }, { uid: true }).catch(() => []),
+      client.search({ since, from: 'rover.com', body: 'requested pick-up' }, { uid: true }).catch(() => []),
+      client.search({ since: since180, from: 'rover.com' }, { uid: true }).catch(() => []),
     ]);
 
     const prioritySet = new Set([...confirmedUids, ...cancelledUids, ...modifiedUids]);
-    const recentUids = allRecentUids.slice(-300);
+    const requestUidSet = new Set([...bookingStartReqUids, ...pickupReqUids]);
+    const envelopeFetchSet = new Set([...allRecentUids.slice(-300), ...requestUidSet]);
+    const envelopeFetchUids = Array.from(envelopeFetchSet).sort((a, b) => a - b);
     const fallbackUids = [];
     const requestEnvelopes = [];
     const stayMessageByKey = new Map();
 
-    if (recentUids.length > 0) {
-      for await (const msg of client.fetch(recentUids, { envelope: true }, { uid: true })) {
+    if (envelopeFetchUids.length > 0) {
+      for await (const msg of client.fetch(envelopeFetchUids, { envelope: true }, { uid: true })) {
         const subj = msg.envelope?.subject || '';
 
-        if (/sent you a new message about a booking starting|new (?:boarding|day\s*care|drop-in|house sitting|walking) request/i.test(subj)) {
+        if (
+          requestUidSet.has(msg.uid) ||
+          /sent you a new message about a booking starting|new (?:boarding|day\s*care|drop-in|house sitting|walking) request/i.test(subj)
+        ) {
           requestEnvelopes.push({ uid: msg.uid, subject: subj });
           continue;
         }
@@ -317,7 +325,7 @@ export async function syncAccountViaImap(accountId) {
         if (matchedReqUids.length > 0) {
           const reqLock = await client.getMailboxLock(mailboxUsed);
           try {
-            for await (const msg of client.fetch(matchedReqUids.slice(-40), { source: true }, { uid: true })) {
+            for await (const msg of client.fetch(matchedReqUids.slice(-80), { source: true }, { uid: true })) {
               const parsedMail = await simpleParser(msg.source);
               const reqTime = parseRequestTimeEmail({
                 subject: parsedMail.subject || '',
